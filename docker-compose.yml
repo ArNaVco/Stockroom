@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: dev }
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], interval: 3s, retries: 20 }
+  redis: { image: redis:7-alpine }
+  app:
+    build: .
+    ports: ["3000:3000"]
+    environment:
+      DATABASE_URL: postgres://postgres:dev@db:5432/postgres
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: local-development-secret-change-me
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: ChangeMe123!
+      SEED: "true"
+    depends_on: { db: { condition: service_healthy }, redis: { condition: service_started } }
+volumes: { pg: {} }

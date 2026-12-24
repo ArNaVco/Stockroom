@@ -1,0 +1,95 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stockroom</title>
+<style>
+:root{--ink:#172033;--soft:#64708a;--bg:#eef0f5;--card:#fff;--line:#e0e3ea;--a:#4f46e5}
+@media(prefers-color-scheme:dark){:root{--ink:#e9ecf5;--soft:#9aa5bd;--bg:#0f1320;--card:#181d2e;--line:#2a3147;--a:#8b83ff;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+main{max-width:1100px;margin:auto;padding:20px}nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--card)}
+button{cursor:pointer}button.on{background:var(--a);border-color:var(--a);color:#fff}
+.bento{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.tile{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;overflow-x:auto}
+.w2{grid-column:span 2}.w4{grid-column:span 4}@media(max-width:700px){.bento>*{grid-column:span 4}}
+.glassy{background:radial-gradient(circle at 15% 20%,#818cf899,transparent 40%),radial-gradient(circle at 85% 30%,#2dd4bf77,transparent 40%),radial-gradient(circle at 50% 95%,#f472b666,transparent 40%);background-attachment:fixed}
+.glassy .tile{background:color-mix(in srgb,var(--card) 45%,transparent);backdrop-filter:blur(18px);border-color:#ffffff55;box-shadow:0 8px 30px #1720331a}
+b.big{display:block;font-size:30px;margin-top:6px}small{color:var(--soft)}table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid var(--line)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:140px}.bars i{flex:1;background:var(--a);border-radius:6px 6px 0 0}
+form{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+<body><div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/htm/3.1.1/htm.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const { useState, useEffect } = React, html = htm.bind(React.createElement);
+let token = '';
+async function api(path, body, method = body ? 'POST' : 'GET') {
+  const r = await fetch('/api/' + path, { method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token } });
+  const d = await r.json(); if (!r.ok) throw Error(d.error); return d;
+}
+const money = v => '₹' + Math.round(v).toLocaleString('en-IN');
+const Table = ({ rows, extra }) => !rows.length ? html`<p><small>Nothing here yet. Add a record to begin.</small></p>` : html`<table><thead><tr>
+  ${Object.keys(rows[0]).map(k => html`<th key=${k}>${k.replace(/_/g, ' ')}</th>`)}</tr></thead><tbody>
+  ${rows.map((r, i) => html`<tr key=${i}>${Object.values(r).map((v, j) => html`<td key=${j}>${v}</td>`)}${extra && html`<td>${extra(r)}</td>`}</tr>`)}</tbody></table>`;
+const forms = { products: ['sku', 'name', 'category_id', 'supplier_id', 'price', 'reorder_level'], categories: ['name'], suppliers: ['name', 'email'], warehouses: ['name'], users: ['email', 'password', 'role'] };
+
+function App() {
+  const [role, setRole] = useState(''), [tab, setTab] = useState('dashboard'), [data, setData] = useState(null);
+  const [lists, setLists] = useState({ products: [], categories: [], suppliers: [], warehouses: [] });
+  const [error, setError] = useState(''), [scan, setScan] = useState(false), [find, setFind] = useState('');
+  const run = async f => { try { setError(''); await f(); } catch (e) { setError(e.message); } };
+  const load = () => run(async () => {
+    const names = Object.keys(lists), all = await Promise.all(names.map(n => api(n)));
+    setLists(Object.fromEntries(names.map((n, i) => [n, all[i]])));
+    setData({ tab, value: tab === 'dashboard' ? await api('dashboard') : ['orders', 'inventory', 'movements'].includes(tab) ? await api('reports/' + tab) : null });
+  });
+  useEffect(() => { if (role) { setData(null); load(); } }, [role, tab]);
+  useEffect(() => {
+    if (!scan) return;
+    const s = new Html5Qrcode('cam');
+    const started = s.start({ facingMode: 'environment' }, { fps: 10, qrbox: 220 }, code => { setFind(code); setScan(false); });
+    started.catch(() => setError('Camera unavailable. Type the code instead.'));
+    return () => { started.then(() => s.stop()).catch(() => {}); };
+  }, [scan]);
+  const submit = fn => e => { e.preventDefault(); const f = e.target; run(async () => { await fn(Object.fromEntries(new FormData(f))); f.reset(); await load(); }); };
+  const pick = (name, list, label) => html`<select name=${name} required aria-label=${label}><option value="">${label}</option>${lists[list].map(x => html`<option key=${x.id} value=${x.id}>${x.name}</option>`)}</select>`;
+  const exportAs = kind => run(async () => {
+    if (kind === 'csv') {
+      const r = await fetch(`/api/reports/${tab}?csv=1`, { headers: { Authorization: 'Bearer ' + token } });
+      if (!r.ok) throw Error('Export failed');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = tab + '.csv'; a.click();
+    } else {
+      const rows = await api('reports/' + tab), doc = new jspdf.jsPDF();
+      doc.text(tab + ' report', 14, 14); doc.autoTable({ startY: 20, head: [Object.keys(rows[0] || {})], body: rows.map(Object.values) }); doc.save(tab + '.pdf');
+    }
+  });
+
+  if (!role) return html`<main className="bento" style=${{ maxWidth: 380, paddingTop: 100 }}><div className="tile w4"><h1>Stockroom</h1>
+    <form style=${{ flexDirection: 'column' }} onSubmit=${e => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target)); run(async () => { const d = await api('login', b); token = d.token; setRole(d.role); }); }}>
+    <input name="email" type="email" placeholder="Email" required /><input name="password" type="password" placeholder="Password" required /><button className="on">Sign in</button></form><p role="alert">${error}</p></div></main>`;
+
+  const v = data && data.tab === tab ? data.value : null, boss = role !== 'staff';
+  const tabs = ['dashboard', 'products', 'categories', 'suppliers', 'warehouses', 'orders', 'inventory', 'movements', ...(role === 'admin' ? ['users'] : [])];
+  return html`<div className=${tab === 'dashboard' ? 'glassy' : ''} style=${{ minHeight: '100vh' }}><main>
+    <nav>${tabs.map(t => html`<button key=${t} className=${t === tab ? 'on' : ''} onClick=${() => setTab(t)}>${t}</button>`)}</nav>
+    <p role="alert">${error}</p>
+    ${tab === 'dashboard' && v && html`<div className="bento">
+      ${Object.entries(v.totals).map(([k, n]) => html`<div key=${k} className="tile"><small>${k.replace('_', ' ')}</small><b className="big">${['sales', 'stock_value'].includes(k) ? money(n) : n}</b></div>`)}
+      <div className="tile w2"><h3>Sales, last 14 days</h3><div className="bars">${v.sales.map(s => html`<i key=${s.day} title=${s.day + ': ' + money(s.total)} style=${{ height: s.total / Math.max(...v.sales.map(x => x.total)) * 100 + '%' }} />`)}</div>${!v.sales.length && html`<small>Complete a sale to see it here.</small>`}</div>
+      <div className="tile w2"><h3>Units by warehouse</h3><${Table} rows=${v.warehouses} /></div>
+      <div className="tile w4"><h3>Low stock alerts (${v.alerts.length})</h3><${Table} rows=${v.alerts} /></div></div>`}
+    ${tab !== 'dashboard' && html`<div className="bento">
+      ${forms[tab] && (boss) && html`<div className="tile w4"><h3>Add to ${tab}</h3><form key=${tab} onSubmit=${submit(b => api(tab, b))}>
+        ${forms[tab].map(f => f === 'category_id' ? pick(f, 'categories', 'Category') : f === 'supplier_id' ? pick(f, 'suppliers', 'Supplier') : f === 'role' ? html`<select key=${f} name="role"><option>staff</option><option>manager</option><option>admin</option></select>` : html`<input key=${f} name=${f} placeholder=${f.replace('_', ' ')} type=${f === 'password' ? 'password' : ['price', 'reorder_level'].includes(f) ? 'number' : 'text'} min="0" step="any" required=${f !== 'email' || tab === 'users'} />`)}<button className="on">Save</button></form></div>`}
+      ${tab === 'orders' && html`<div className="tile w4"><h3>New order</h3><form onSubmit=${submit(b => api('orders', b))}><select name="type"><option>sale</option><option>purchase</option></select>${pick('product_id', 'products', 'Product')}${pick('warehouse_id', 'warehouses', 'Warehouse')}<input name="qty" type="number" min="1" placeholder="Quantity" required /><button className="on">Create order</button></form></div>`}
+      ${tab === 'inventory' && boss && html`<div className="tile w4"><h3>Transfer stock</h3><form onSubmit=${submit(b => api('transfer', b))}>${pick('product_id', 'products', 'Product')}${pick('from', 'warehouses', 'From')}${pick('to', 'warehouses', 'To')}<input name="qty" type="number" min="1" placeholder="Quantity" required /><button className="on">Transfer</button></form></div>`}
+      ${tab === 'products' && html`<div className="tile w4"><form onSubmit=${e => e.preventDefault()}><input placeholder="Search name or barcode" value=${find} onChange=${e => setFind(e.target.value)} /><button type="button" onClick=${() => setScan(!scan)}>${scan ? 'Stop camera' : 'Scan code'}</button></form>${scan && html`<div id="cam" style=${{ maxWidth: 360 }} />`}</div>`}
+      ${tab !== 'users' && html`<div className="tile w4">
+        ${['orders', 'inventory', 'movements'].includes(tab) && html`<p><button onClick=${() => exportAs('csv')}>Download CSV</button> <button onClick=${() => exportAs('pdf')}>Download PDF</button></p>`}
+        <${Table} rows=${lists[tab] ? lists[tab].filter(r => tab !== 'products' || (r.sku + r.name).toLowerCase().includes(find.toLowerCase())) : v || []}
+          extra=${tab === 'orders' && boss ? r => ({ pending: ['approved', 'cancelled'], approved: ['completed', 'cancelled'] }[r.status] || []).map(s => html`<button key=${s} onClick=${() => run(async () => { await api('orders/' + r.id, { status: s }, 'PATCH'); await load(); })}>${s}</button>`) : null} /></div>`}
+    </div>`}</main></div>`;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App} />`);
+</script></body></html>
