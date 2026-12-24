@@ -14,3 +14,8 @@ Staff: view, create orders. Manager: also edit catalogue, approve and complete o
 
 ## Not yet included
 Editing or deleting records, multi-line orders, email or SMS alerts, pagination, login rate limiting, tests.
+
+
+#To Access
+Demo email: admin@gmail.com
+Demo password: admin@123
